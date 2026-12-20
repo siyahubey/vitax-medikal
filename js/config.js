@@ -5,8 +5,8 @@
 //  "deneme modunda" çalışır: veriler yalnızca o tarayıcıda saklanır.
 // =====================================================================
 window.VITAX_CONFIG = {
-  SUPABASE_URL: "",        // örn: "https://abcdefgh.supabase.co"
-  SUPABASE_ANON_KEY: "",   // "anon public" anahtarı (bu anahtarın sayfada görünmesi normaldir)
+  SUPABASE_URL: "https://qvwgfctdtmbzhsxpnrqn.supabase.co",        // örn: "https://abcdefgh.supabase.co"
+  SUPABASE_ANON_KEY: "sb_publishable_3UXOXI3J2aiNiy_HY4KwLg_F2tcYfqU",   // "anon public" anahtarı (bu anahtarın sayfada görünmesi normaldir)
 
   // Girişte yazılan kullanıcı adı bu alan adıyla e-postaya çevrilir:
   // "admin"  ->  "admin@vitaxmedikal.com"
