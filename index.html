@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Vitax Medikal</title>
+  <meta name="theme-color" content="#0E5E63">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- Giriş ekranı -->
+  <section id="login" class="login" hidden>
+    <form id="loginForm" class="login-card" autocomplete="on">
+      <div class="brand brand-lg">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span><b>Vitax</b> Medikal</span>
+      </div>
+      <p class="login-sub">Müşteri ve yenileme takibi</p>
+      <label class="field">
+        <span>Kullanıcı adı</span>
+        <input name="username" autocomplete="username" autocapitalize="none" required>
+      </label>
+      <label class="field">
+        <span>Şifre</span>
+        <input name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <p id="loginError" class="form-error" role="alert"></p>
+      <button class="btn btn-primary btn-block" type="submit">Giriş yap</button>
+      <p id="demoNote" class="demo-note" hidden>
+        Deneme modu: kullanıcı adı <b>demo</b>, şifre <b>demo</b>. Veriler yalnızca bu tarayıcıda tutulur.
+      </p>
+    </form>
+  </section>
+
+  <!-- Uygulama -->
+  <div id="app" class="app" hidden>
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span><b>Vitax</b> Medikal</span>
+      </div>
+      <nav class="side-nav" id="sideNav"></nav>
+      <button class="btn btn-primary btn-block" data-action="new-sale">Satış gir</button>
+      <button class="side-logout" data-action="logout">Çıkış yap</button>
+    </aside>
+
+    <main class="main">
+      <div id="demoBanner" class="demo-banner" hidden>
+        Deneme modundasınız. Veriler yalnızca bu tarayıcıda saklanıyor.
+      </div>
+      <div id="view" class="view"></div>
+    </main>
+
+    <nav class="tabbar" id="tabBar"></nav>
+  </div>
+
+  <dialog id="modal" class="modal"></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/db.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
