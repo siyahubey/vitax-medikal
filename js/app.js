@@ -1,5 +1,5 @@
 "use strict";
-/* Vitax Medikal – müşteri ve yenileme takip paneli */
+/* Vitax Medikal – hasta ve yenileme takip paneli */
 
 // ===================================================================== Yardımcılar
 const $ = (s, el = document) => el.querySelector(s);
@@ -65,13 +65,17 @@ const ICON_PATHS = {
   upload: '<path d="M12 21V9M7 14l5-5 5 5M4 3h16"/>',
   pin: '<path d="M12 21s-7-6.3-7-11.5a7 7 0 0 1 14 0C19 14.7 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
   message: '<path d="M4 5h16v11H9l-5 4z"/>',
+  device: '<rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M9 7h6M9 10.5h6"/><circle cx="12" cy="16" r="1.8"/>',
+  doc: '<path d="M6 2.5h8l4 4v15H6z"/><path d="M14 2.5v4h4M9 12h6M9 16h6"/>',
+  camera: '<path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="13.5" r="3.5"/>',
+  print: '<path d="M7 9V3h10v6M7 17H4v-7h16v7h-3"/><path d="M7 14h10v7H7z"/>',
   install: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M12 7v7M9 11l3 3 3-3"/>',
 };
 const icon = (n) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[n] || ""}</svg>`;
 
 // ===================================================================== Durum
-const S = { products: [], customers: [], sales: [], templates: [], settings: {} };
+const S = { products: [], customers: [], sales: [], templates: [], settings: {}, devices: [], device_assignments: [], documents: [] };
 let salesByCustomer = new Map();
 
 function reindex() {
@@ -89,14 +93,15 @@ const getP = (id) => S.products.find((p) => p.id === id);
 const getSale = (id) => S.sales.find((s) => s.id === id);
 const setting = (k, d) => (S.settings[k] ?? d);
 const remindDays = () => clamp(Math.round(num(setting("remind_days", 3))), 0, 60);
-const activeCustomers = () => S.customers.filter((c) => c.status !== "pasif");
+const activeCustomers = () => S.customers.filter((c) => c.status === "aktif" || !c.status);
+const icuCustomers = () => S.customers.filter((c) => c.status === "yogun_bakim");
 const byName = (a, b) => trSort(a.full_name || "", b.full_name || "");
 
 async function loadAll() {
-  const [products, customers, sales, templates, settings] = await Promise.all(
-    ["products", "customers", "sales", "templates", "settings"].map((t) => DB.all(t))
+  const [products, customers, sales, templates, settings, devices, device_assignments, documents] = await Promise.all(
+    ["products", "customers", "sales", "templates", "settings", "devices", "device_assignments", "documents"].map((t) => DB.all(t))
   );
-  Object.assign(S, { products, customers, sales, templates });
+  Object.assign(S, { products, customers, sales, templates, devices, device_assignments, documents });
   S.settings = Object.fromEntries(settings.map((r) => [r.key, r.value]));
   reindex();
 }
@@ -112,11 +117,19 @@ async function saveRow(table, row, id) {
 async function deleteRow(table, id) {
   await DB.remove(table, id);
   S[table] = S[table].filter((x) => x.id !== id);
-  if (table === "customers") S.sales = S.sales.filter((s) => s.customer_id !== id);
+  if (table === "customers") {
+    S.sales = S.sales.filter((s) => s.customer_id !== id);
+    S.device_assignments = S.device_assignments.filter((a) => a.customer_id !== id);
+    S.documents.forEach((d) => d.customer_id === id && (d.customer_id = null));
+  }
+  if (table === "devices") {
+    S.device_assignments = S.device_assignments.filter((a) => a.device_id !== id);
+    S.documents.forEach((d) => d.device_id === id && (d.device_id = null));
+  }
   reindex();
 }
 
-// Müşterinin bir sonraki yenileme bilgisi: en son "yenileme tarihi" olan satış
+// Hastanın bir sonraki yenileme bilgisi: en son "yenileme tarihi" olan satış
 function dueInfo(c) {
   const s = salesOf(c.id).find((x) => x.next_due);
   if (!s) return { sale: null, due: null, days: null, state: "none", pct: 0 };
@@ -143,9 +156,15 @@ function customerProductName(c, i) {
   return i?.sale?.product_name || getP(c.product_id)?.name || "";
 }
 const PASSIVE_REASONS = { vefat: "Vefat", birakti: "Cihazı bıraktı", diger: "Diğer" };
+const STATUS_LABELS = { aktif: "Aktif", yogun_bakim: "Yoğun bakımda", pasif: "Pasif" };
 function statusBadge(c) {
+  if (c.status === "yogun_bakim") return `<span class="badge icu">Yoğun bakımda</span>`;
   if (c.status !== "pasif") return "";
   return `<span class="badge dark">Pasif · ${esc(PASSIVE_REASONS[c.passive_reason] || "Diğer")}</span>`;
+}
+function statusText(c) {
+  if (c.status === "pasif") return `Pasif (${PASSIVE_REASONS[c.passive_reason] || "Diğer"})`;
+  return STATUS_LABELS[c.status] || "Aktif";
 }
 
 // ===================================================================== Arayüz araçları
@@ -263,10 +282,10 @@ function waDialog(cid, opts = {}) {
   const i = dueInfo(c);
   const sale = opts.saleId ? getSale(opts.saleId) : i.sale;
   const recips = [];
-  if (c.phone) recips.push(["musteri", `${c.full_name} · ${c.phone}`]);
+  if (c.phone) recips.push(["hasta", `${c.full_name} · ${c.phone}`]);
   if (c.relative_phone) recips.push(["yakini", `${c.relative_name || "Yakını"}${c.relative_relation ? ` (${c.relative_relation})` : ""} · ${c.relative_phone}`]);
   if (!recips.length) {
-    toast("Bu müşteri için kayıtlı telefon yok. Önce telefon ekleyin.", true);
+    toast("Bu hasta için kayıtlı telefon yok. Önce telefon ekleyin.", true);
     return;
   }
   if (!S.templates.length) {
@@ -321,47 +340,78 @@ function waDialog(cid, opts = {}) {
 }
 
 // ===================================================================== Formlar
+function tcValid(t) {
+  if (!/^[1-9]\d{10}$/.test(t)) return false;
+  const d = t.split("").map(Number);
+  const odd = d[0] + d[2] + d[4] + d[6] + d[8];
+  const even = d[1] + d[3] + d[5] + d[7];
+  if ((((odd * 7 - even) % 10) + 10) % 10 !== d[9]) return false;
+  return d.slice(0, 10).reduce((x, y) => x + y, 0) % 10 === d[10];
+}
+const tcInput = (name, value) =>
+  `<input name="${name}" inputmode="numeric" maxlength="11" pattern="\\d{11}" autocomplete="off" value="${esc(value)}" placeholder="11 haneli">`;
+function wireTc(f, name, ownId) {
+  const el = f.elements[name];
+  const check = () => {
+    const v = el.value.replace(/\D/g, "");
+    if (v !== el.value) el.value = v;
+    let msg = "";
+    if (v && !tcValid(v)) msg = "TC kimlik numarası geçersiz. 11 haneyi kontrol edin.";
+    else if (v && name === "tc_no") {
+      const other = S.customers.find((c) => c.tc_no === v && c.id !== ownId);
+      if (other) msg = `Bu TC kimlik numarası ${other.full_name} adına zaten kayıtlı.`;
+    }
+    el.setCustomValidity(msg);
+  };
+  el.addEventListener("input", check);
+  check();
+}
+
 function customerForm(id) {
   const c = id ? getC(id) : {};
-  const devices = S.products.filter((p) => p.type === "cihaz" && (p.active || p.id === c.device_id)).sort((a, b) => trSort(a.name, b.name));
   const foods = S.products.filter((p) => p.type !== "cihaz" && (p.active || p.id === c.product_id)).sort((a, b) => trSort(a.name, b.name));
-  openModal(
-    id ? "Müşteriyi düzenle" : "Yeni müşteri",
+  const f = openModal(
+    id ? "Hastayı düzenle" : "Yeni hasta",
     `<div class="form-grid">
-      <label class="field"><span>Ad soyad *</span><input name="full_name" required value="${esc(c.full_name)}" autocomplete="off"></label>
+      <div class="grid-2">
+        <label class="field"><span>Ad soyad *</span><input name="full_name" required value="${esc(c.full_name)}" autocomplete="off"></label>
+        <label class="field"><span>TC kimlik no</span>${tcInput("tc_no", c.tc_no)}</label>
+      </div>
       <div class="grid-2">
         <label class="field"><span>Telefon</span><input name="phone" type="tel" inputmode="tel" value="${esc(c.phone)}" placeholder="05xx xxx xx xx"></label>
         <label class="field"><span>Kayıt tarihi</span><input name="created" type="date" value="${esc((c.created_at || new Date().toISOString()).slice(0, 10))}"></label>
       </div>
       <label class="field"><span>Adres</span><textarea name="address" rows="2" style="min-height:70px">${esc(c.address)}</textarea></label>
-      <fieldset class="fieldset"><legend>Yakını</legend>
-        <div class="grid-3">
+      <fieldset class="fieldset"><legend>Hasta yakını</legend>
+        <div class="grid-2">
           <label class="field"><span>Ad soyad</span><input name="relative_name" value="${esc(c.relative_name)}"></label>
+          <label class="field"><span>TC kimlik no</span>${tcInput("relative_tc_no", c.relative_tc_no)}</label>
           <label class="field"><span>Telefon</span><input name="relative_phone" type="tel" inputmode="tel" value="${esc(c.relative_phone)}"></label>
           <label class="field"><span>Yakınlığı</span><input name="relative_relation" value="${esc(c.relative_relation)}" placeholder="Oğlu, kızı, eşi…" list="relations"></label>
         </div>
         <datalist id="relations"><option>Oğlu</option><option>Kızı</option><option>Eşi</option><option>Gelini</option><option>Damadı</option><option>Torunu</option><option>Kardeşi</option><option>Bakıcısı</option></datalist>
       </fieldset>
-      <fieldset class="fieldset"><legend>Kullandığı ürün</legend>
+      <fieldset class="fieldset"><legend>Periyodik ürün</legend>
         <div class="grid-2">
-          <label class="field"><span>Cihaz</span><select name="device_id"><option value="">Yok</option>${devices.map((p) => opt(p.id, p.name, c.device_id)).join("")}</select></label>
-          <label class="field"><span>Periyodik ürün</span><select name="product_id"><option value="">Yok</option>${foods.map((p) => opt(p.id, p.name, c.product_id)).join("")}</select></label>
+          <label class="field"><span>Kullandığı ürün</span><select name="product_id"><option value="">Yok</option>${foods.map((p) => opt(p.id, p.name, c.product_id)).join("")}</select></label>
+          <label class="field"><span>Hastaya özel periyot (gün)</span><input name="period_days" type="number" min="1" inputmode="numeric" value="${esc(c.period_days ?? "")}" placeholder="Boşsa ürünün periyodu"></label>
         </div>
-        <label class="field"><span>Bu müşteriye özel periyot (gün)</span><input name="period_days" type="number" min="1" inputmode="numeric" value="${esc(c.period_days ?? "")}" placeholder="Boş bırakılırsa ürünün periyodu kullanılır"></label>
+        <p class="hint" style="margin:0">Seri numaralı cihazları hasta kaydettikten sonra hasta sayfasındaki <b>Cihaz tanımla</b> ile verin.</p>
       </fieldset>
       <label class="field"><span>Notlar</span><textarea name="notes" rows="3" style="min-height:80px">${esc(c.notes)}</textarea></label>
       ${id ? "" : `<label class="check"><input type="checkbox" name="first_sale" checked> Kaydettikten sonra ilk satışı gir</label>`}
     </div>`,
-    `<button type="button" class="btn" data-close>Vazgeç</button><button class="btn btn-primary">${id ? "Kaydet" : "Müşteriyi ekle"}</button>`,
+    `<button type="button" class="btn" data-close>Vazgeç</button><button class="btn btn-primary">${id ? "Kaydet" : "Hastayı ekle"}</button>`,
     async (fd) => {
       const row = {
         full_name: fd.get("full_name").trim(),
+        tc_no: fd.get("tc_no").trim() || null,
         phone: fd.get("phone").trim(),
         address: fd.get("address").trim(),
         relative_name: fd.get("relative_name").trim(),
+        relative_tc_no: fd.get("relative_tc_no").trim() || null,
         relative_phone: fd.get("relative_phone").trim(),
         relative_relation: fd.get("relative_relation").trim(),
-        device_id: fd.get("device_id") || null,
         product_id: fd.get("product_id") || null,
         period_days: fd.get("period_days") ? Math.round(num(fd.get("period_days"))) : null,
         notes: fd.get("notes").trim(),
@@ -369,12 +419,14 @@ function customerForm(id) {
       if (fd.get("created")) row.created_at = new Date(parse(fd.get("created")).getTime() + 12 * 36e5).toISOString();
       if (!id) row.status = "aktif";
       const saved = await saveRow("customers", row, id);
-      toast(id ? "Müşteri güncellendi." : "Müşteri eklendi.");
-      if (!id) location.hash = `#/musteri/${saved.id}`;
+      toast(id ? "Hasta güncellendi." : "Hasta eklendi.");
+      if (!id) location.hash = `#/hasta/${saved.id}`;
       render();
       if (!id && fd.get("first_sale")) return () => saleForm(null, saved.id);
     }
   );
+  wireTc(f, "tc_no", id);
+  wireTc(f, "relative_tc_no", id);
 }
 
 function saleForm(saleId, customerId) {
@@ -382,7 +434,7 @@ function saleForm(saleId, customerId) {
   const cid = sale?.customer_id || customerId || "";
   const customers = S.customers.filter((c) => c.status !== "pasif" || c.id === cid).sort(byName);
   if (!customers.length) {
-    toast("Önce bir müşteri ekleyin.");
+    toast("Önce bir hasta ekleyin.");
     return customerForm();
   }
   if (!S.products.length) {
@@ -405,7 +457,7 @@ function saleForm(saleId, customerId) {
   const f = openModal(
     sale ? "Satışı düzenle" : "Satış gir",
     `<div class="form-grid">
-      <label class="field"><span>Müşteri *</span><select name="customer_id" required><option value="">Seçin…</option>${customers.map((c) => opt(c.id, c.full_name, cid)).join("")}</select></label>
+      <label class="field"><span>Hasta *</span><select name="customer_id" required><option value="">Seçin…</option>${customers.map((c) => opt(c.id, c.full_name, cid)).join("")}</select></label>
       <label class="field"><span>Ürün *</span><select name="product_id" required><option value="">Seçin…</option>${products.map((p) => opt(p.id, p.name, pid)).join("")}</select></label>
       <div class="grid-3">
         <label class="field"><span>Adet</span><input name="quantity" type="number" min="0.01" step="any" inputmode="decimal" required value="${esc(qty)}"></label>
@@ -466,7 +518,7 @@ function saleForm(saleId, customerId) {
     if (b) parts.push(`1 adet ${b} gün yetiyor.`);
     else if (p?.type === "cihaz") parts.push("Cihaz satışında yenileme hatırlatması kurulmaz.");
     if (el("next_due").value)
-      parts.push(`Müşteri ${fmtDate(addDays(el("next_due").value, -remindDays()))} tarihinden itibaren hatırlatılacaklar listesinde görünür.`);
+      parts.push(`Hasta ${fmtDate(addDays(el("next_due").value, -remindDays()))} tarihinden itibaren hatırlatılacaklar listesinde görünür.`);
     hint.textContent = parts.join(" ");
   };
   const setDue = () => {
@@ -555,7 +607,7 @@ function postponeForm(saleId) {
 function passiveForm(cid) {
   const c = getC(cid);
   openModal(
-    "Pasif müşteri yap",
+    "Pasif hasta yap",
     `<div class="form-grid">
       <p class="muted" style="margin:0">${esc(c.full_name)} hatırlatma listelerinden çıkar. Satış geçmişi silinmez, istediğinizde yeniden aktif yapabilirsiniz.</p>
       <label class="field"><span>Neden</span><select name="reason">${Object.entries(PASSIVE_REASONS).map(([k, v]) => opt(k, v, "vefat")).join("")}</select></label>
@@ -575,7 +627,27 @@ function passiveForm(cid) {
         },
         cid
       );
-      toast("Müşteri pasif yapıldı.");
+      toast("Hasta pasif yapıldı.");
+      render();
+    }
+  );
+}
+
+function icuForm(cid) {
+  const c = getC(cid);
+  openModal(
+    "Yoğun bakıma al",
+    `<div class="form-grid">
+      <p class="muted" style="margin:0">${esc(c.full_name)} yoğun bakımdayken yenileme hatırlatmalarında görünmez. Taburcu olunca <b>Aktif yap</b> demeniz yeterli.</p>
+      <div class="grid-2">
+        <label class="field"><span>Yatış tarihi</span><input name="date" type="date" value="${today()}"></label>
+        <label class="field"><span>Hastane / not</span><input name="note" placeholder="Örn. Şehir Hastanesi"></label>
+      </div>
+    </div>`,
+    `<button type="button" class="btn" data-close>Vazgeç</button><button class="btn btn-primary">Yoğun bakıma al</button>`,
+    async (fd) => {
+      await saveRow("customers", { status: "yogun_bakim", icu_date: fd.get("date") || today(), icu_note: fd.get("note").trim() || null }, cid);
+      toast("Hasta yoğun bakımda olarak işaretlendi.");
       render();
     }
   );
@@ -620,7 +692,7 @@ function productForm(id) {
     del.onclick = async () => {
       const used = S.sales.some((s) => s.product_id === id) || S.customers.some((c) => c.product_id === id || c.device_id === id);
       const msg = used
-        ? "Bu ürün satışlarda veya müşterilerde kullanılıyor. Silmek yerine “Satışta” işaretini kaldırmanız önerilir. Yine de silinsin mi?"
+        ? "Bu ürün satışlarda veya hastalarda kullanılıyor. Silmek yerine “Satışta” işaretini kaldırmanız önerilir. Yine de silinsin mi?"
         : "Bu ürün kalıcı olarak silinecek.";
       if (await confirmBox("Ürünü sil", esc(msg), "Ürünü sil", true)) {
         await deleteRow("products", id);
@@ -679,8 +751,10 @@ function templateForm(id) {
 // ===================================================================== Görünümler
 const NAV = [
   { r: "bugun", label: "Bugün", icon: "calendar" },
-  { r: "musteriler", label: "Müşteriler", icon: "users" },
+  { r: "hastalar", label: "Hastalar", icon: "users" },
   { r: "satislar", label: "Satışlar", icon: "receipt" },
+  { r: "cihazlar", label: "Cihazlar", icon: "device" },
+  { r: "tutanaklar", label: "Tutanaklar", icon: "doc" },
   { r: "urunler", label: "Ürünler", icon: "box" },
   { r: "raporlar", label: "Raporlar", icon: "chart" },
   { r: "ayarlar", label: "Ayarlar", icon: "gear" },
@@ -700,17 +774,19 @@ function attentionCount() {
 
 function renderNav() {
   const { r } = route();
-  const cur = r === "musteri" ? "musteriler" : r;
+  const cur = { hasta: "hastalar", cihaz: "cihazlar" }[r] || r;
   const n = attentionCount();
   const badge = n ? `<span class="count">${n}</span>` : "";
   $("#sideNav").innerHTML = NAV.map(
     (x) => `<a href="#/${x.r}" class="${cur === x.r ? "active" : ""}">${icon(x.icon)}<span>${x.label}</span>${x.r === "bugun" ? badge : ""}</a>`
   ).join("");
   const tab = (x) => `<a href="#/${x.r}" class="${cur === x.r ? "active" : ""}">${icon(x.icon)}<span>${x.label}</span>${x.r === "bugun" ? badge : ""}</a>`;
-  const moreActive = ["satislar", "urunler", "ayarlar"].includes(cur);
-  $("#tabBar").innerHTML = `${tab(NAV[0])}${tab(NAV[1])}
+  const TAB_ROUTES = ["bugun", "hastalar", "tutanaklar"];
+  const moreActive = !TAB_ROUTES.includes(cur);
+  const navOf = (r) => NAV.find((x) => x.r === r);
+  $("#tabBar").innerHTML = `${tab(navOf("bugun"))}${tab(navOf("hastalar"))}
     <button class="plus" data-action="new-sale" aria-label="Satış gir"><span class="circle">${icon("plus")}</span></button>
-    ${tab(NAV[4])}
+    ${tab(navOf("tutanaklar"))}
     <button data-action="more" class="${moreActive ? "active" : ""}">${icon("more")}<span>Diğer</span></button>`;
 }
 
@@ -720,12 +796,13 @@ function render() {
   const view = $("#view");
   const views = {
     bugun: viewToday,
-    musteriler: viewCustomers,
-    musteri: () => viewCustomer(id),
+    hastalar: viewCustomers,
+    hasta: () => viewCustomer(id),
     satislar: viewSales,
     urunler: viewProducts,
     raporlar: viewReports,
     ayarlar: viewSettings,
+    ...Object.fromEntries(Object.entries(EXTRA_VIEWS).map(([k, fn]) => [k, () => fn(id)])),
   };
   try {
     view.innerHTML = (views[r] || viewToday)();
@@ -736,6 +813,8 @@ function render() {
   }
 }
 const afterRender = {};
+const EXTRA_VIEWS = {};   // cihazlar.js, tutanaklar.js gibi dosyalar buraya sayfa ekler
+const EXTRA_ACTIONS = {}; // ... ve buraya düğme işlemleri
 
 // ------------------------------------------------------------------ Bugün
 let todayFilter = "remind";
@@ -748,13 +827,13 @@ function dueRow({ c, i }) {
   const sub = [customerProductName(c, i), c.phone].filter(Boolean).map(esc).join(" · ");
   return `<div class="row">
     <div class="row-main">
-      <a class="row-title" href="#/musteri/${c.id}">${esc(c.full_name)}</a>
+      <a class="row-title" href="#/hasta/${c.id}">${esc(c.full_name)}</a>
       <div class="row-sub">${sub}</div>
       ${reminded ? `<div style="margin-top:6px">${reminded}</div>` : ""}
     </div>
     ${refillHTML(i)}
     <div class="row-actions">
-      ${c.phone ? `<button class="btn btn-wa btn-sm" data-action="wa" data-id="${c.id}" data-sale="${i.sale.id}" data-to="musteri">${icon("wa")} Müşteri</button>` : ""}
+      ${c.phone ? `<button class="btn btn-wa btn-sm" data-action="wa" data-id="${c.id}" data-sale="${i.sale.id}" data-to="hasta">${icon("wa")} Hasta</button>` : ""}
       ${c.relative_phone ? `<button class="btn btn-sm" data-action="wa" data-id="${c.id}" data-sale="${i.sale.id}" data-to="yakini">${icon("wa")} Yakını</button>` : ""}
       <button class="btn btn-sm" data-action="new-sale" data-customer="${c.id}">Satış gir</button>
       <button class="btn btn-sm btn-ghost" data-action="postpone" data-sale="${i.sale.id}">Ertele</button>
@@ -785,7 +864,7 @@ function viewToday() {
   all.forEach((x) => (byDay[x.i.due] = (byDay[x.i.due] || 0) + 1));
   let strip = "";
   if (late.length)
-    strip += `<button class="strip-day is-late${todayDay === "late" ? " is-selected" : ""}" data-action="day" data-day="late" aria-label="Gecikmiş ${late.length} müşteri">
+    strip += `<button class="strip-day is-late${todayDay === "late" ? " is-selected" : ""}" data-action="day" data-day="late" aria-label="Gecikmiş ${late.length} hasta">
       <span class="dow">Gecikti</span><span class="dnum">${late.length}</span><span class="dots"></span></button>`;
   for (let k = 0; k < 14; k++) {
     const d = addDays(t, k);
@@ -813,12 +892,13 @@ function viewToday() {
   return `
   <div class="page-head">
     <div><h1>${now.getDate()} ${MONTHS[now.getMonth()]}, ${DAYS[now.getDay()]}</h1>
-      <p>${groups.remind.length ? `${groups.remind.length} müşterinin yenileme zamanı geldi veya yaklaşıyor.` : "Bugün hatırlatılacak müşteri yok."}</p></div>
-    <div class="page-actions hide-m"><button class="btn" data-action="new-customer">${icon("plus")} Müşteri ekle</button><button class="btn btn-primary" data-action="new-sale">Satış gir</button></div>
+      <p>${groups.remind.length ? `${groups.remind.length} hastanın yenileme zamanı geldi veya yaklaşıyor.` : "Bugün hatırlatılacak hasta yok."}</p></div>
+    <div class="page-actions hide-m"><button class="btn" data-action="new-customer">${icon("plus")} Hasta ekle</button><button class="btn btn-primary" data-action="new-sale">Satış gir</button></div>
   </div>
   <div class="stack">
     <div class="summary">
-      <span>Aktif müşteri <b>${activeCustomers().length}</b></span>
+      <span>Aktif hasta <b>${activeCustomers().length}</b></span>
+      ${icuCustomers().length ? `<a href="#/hastalar" data-action="cstatus" data-f="yogun_bakim" class="summary-link">Yoğun bakımda <b>${icuCustomers().length}</b></a>` : ""}
       <span>Bu ay satış <b>${monthSales.length}</b></span>
       <span>Bu ay ciro <b>${money(monthSales.reduce((a, s) => a + num(s.total), 0))}</b></span>
       ${unpaid ? `<span>Tahsil edilecek <b style="color:var(--late)">${money(unpaid)}</b></span>` : ""}
@@ -834,28 +914,33 @@ function viewToday() {
           .join("")}</div>`}
       </div>
       <div class="rows">
-        ${list.length ? list.map(dueRow).join("") : `<div class="empty"><b>Bu listede müşteri yok</b>${todayFilter === "remind" && !todayDay ? `Yenileme tarihi ${rd} gün içinde olan müşteriler burada görünür.` : "Başka bir gün veya filtre seçin."}</div>`}
+        ${list.length ? list.map(dueRow).join("") : `<div class="empty"><b>Bu listede hasta yok</b>${todayFilter === "remind" && !todayDay ? `Yenileme tarihi ${rd} gün içinde olan hastalar burada görünür.` : "Başka bir gün veya filtre seçin."}</div>`}
       </div>
     </section>
   </div>`;
 }
 
-// ------------------------------------------------------------------ Müşteriler
+// ------------------------------------------------------------------ Hastalar
 let custQuery = "";
 let custStatus = "aktif";
 let custSort = "due";
 
 function viewCustomers() {
-  const counts = { aktif: activeCustomers().length, pasif: S.customers.length - activeCustomers().length, tumu: S.customers.length };
+  const counts = {
+    aktif: activeCustomers().length,
+    yogun_bakim: icuCustomers().length,
+    pasif: S.customers.filter((c) => c.status === "pasif").length,
+    tumu: S.customers.length,
+  };
   return `
   <div class="page-head">
-    <div><h1>Müşteriler</h1><p>${counts.aktif} aktif, ${counts.pasif} pasif müşteri</p></div>
-    <div class="page-actions"><button class="btn btn-primary" data-action="new-customer">${icon("plus")} Yeni müşteri</button></div>
+    <div><h1>Hastalar</h1><p>${counts.aktif} aktif, ${counts.yogun_bakim} yoğun bakımda, ${counts.pasif} pasif hasta</p></div>
+    <div class="page-actions"><button class="btn btn-primary" data-action="new-customer">${icon("plus")} Yeni hasta</button></div>
   </div>
   <section class="panel">
     <div class="toolbar">
-      <label class="search">${icon("search")}<input type="search" id="custSearch" placeholder="Ad, telefon, adres veya yakını ara" value="${esc(custQuery)}" aria-label="Müşteri ara"></label>
-      <div class="seg">${[["aktif", "Aktif"], ["pasif", "Pasif"], ["tumu", "Tümü"]]
+      <label class="search">${icon("search")}<input type="search" id="custSearch" placeholder="Ad, telefon, adres veya yakını ara" value="${esc(custQuery)}" aria-label="Hasta ara"></label>
+      <div class="seg">${[["aktif", "Aktif"], ["yogun_bakim", "Yoğun bakım"], ["pasif", "Pasif"], ["tumu", "Tümü"]]
         .map(([k, l]) => `<button class="chip${custStatus === k ? " on" : ""}" data-action="cstatus" data-f="${k}">${l} <b>${counts[k]}</b></button>`)
         .join("")}</div>
       <select id="custSort" aria-label="Sıralama" style="width:auto">${opt("due", "Yenileme tarihine göre", custSort)}${opt("name", "Ada göre", custSort)}${opt("new", "En yeni kayıt", custSort)}</select>
@@ -866,11 +951,11 @@ function viewCustomers() {
 function customerRows() {
   const q = custQuery.trim().toLocaleLowerCase("tr");
   const qd = q.replace(/\D/g, "");
-  let list = S.customers.filter((c) => (custStatus === "tumu" ? true : custStatus === "pasif" ? c.status === "pasif" : c.status !== "pasif"));
+  let list = S.customers.filter((c) => custStatus === "tumu" || (c.status || "aktif") === custStatus);
   if (q)
     list = list.filter((c) => {
       const hay = [c.full_name, c.address, c.relative_name, c.notes].join(" ").toLocaleLowerCase("tr");
-      const phones = [c.phone, c.relative_phone].join(" ").replace(/\D/g, "");
+      const phones = [c.phone, c.relative_phone, c.tc_no, c.relative_tc_no].join(" ").replace(/\D/g, "");
       return hay.includes(q) || (qd.length >= 3 && phones.includes(qd));
     });
   const rows = list.map((c) => ({ c, i: dueInfo(c) }));
@@ -880,16 +965,18 @@ function customerRows() {
   if (!rows.length)
     return S.customers.length
       ? `<div class="empty"><b>Sonuç yok</b>Aramayı veya filtreyi değiştirin.</div>`
-      : `<div class="empty"><b>Henüz müşteri yok</b>İlk müşterinizi ekleyerek başlayın.<br><button class="btn btn-primary" data-action="new-customer">Müşteri ekle</button></div>`;
+      : `<div class="empty"><b>Henüz hasta yok</b>İlk hastanızı ekleyerek başlayın.<br><button class="btn btn-primary" data-action="new-customer">Hasta ekle</button></div>`;
   return rows
     .map(({ c, i }) => {
       const sub = [c.phone, customerProductName(c, i)].filter(Boolean).map(esc).join(" · ");
       const right =
         c.status === "pasif"
           ? `<div>${statusBadge(c)}<div class="row-sub" style="margin-top:4px">${fmtDate(c.passive_date)}</div></div>`
-          : refillHTML(i);
-      return `<div class="row clickable" data-href="#/musteri/${c.id}">
-        <div class="row-main"><a class="row-title" href="#/musteri/${c.id}">${esc(c.full_name)}</a><div class="row-sub">${sub || "&nbsp;"}</div></div>
+          : c.status === "yogun_bakim"
+            ? `<div>${statusBadge(c)}<div class="row-sub" style="margin-top:4px">${fmtDate(c.icu_date)}${c.icu_note ? " · " + esc(c.icu_note) : ""}</div></div>`
+            : refillHTML(i);
+      return `<div class="row clickable" data-href="#/hasta/${c.id}">
+        <div class="row-main"><a class="row-title" href="#/hasta/${c.id}">${esc(c.full_name)}</a><div class="row-sub">${sub || "&nbsp;"}</div></div>
         ${right}
         <div class="row-actions">
           ${c.status !== "pasif" && (c.phone || c.relative_phone) ? `<button class="btn btn-sm" data-action="wa" data-id="${c.id}" aria-label="WhatsApp mesajı">${icon("wa")}<span class="hide-d">WhatsApp</span></button>` : ""}
@@ -899,7 +986,7 @@ function customerRows() {
     })
     .join("");
 }
-afterRender.musteriler = () => {
+afterRender.hastalar = () => {
   const s = $("#custSearch");
   s.addEventListener("input", () => {
     custQuery = s.value;
@@ -911,57 +998,61 @@ afterRender.musteriler = () => {
   });
 };
 
-// ------------------------------------------------------------------ Müşteri detay
+// ------------------------------------------------------------------ Hasta detay
 function viewCustomer(id) {
   const c = getC(id);
-  if (!c) return `<div class="panel empty"><b>Müşteri bulunamadı</b>Silinmiş olabilir.<br><a class="btn" href="#/musteriler">Müşterilere dön</a></div>`;
+  if (!c) return `<div class="panel empty"><b>Hasta bulunamadı</b>Silinmiş olabilir.<br><a class="btn" href="#/hastalar">Hastalara dön</a></div>`;
   const i = dueInfo(c);
   const sales = salesOf(c.id);
   const total = sales.reduce((a, s) => a + num(s.total), 0);
   const unpaid = sales.filter((s) => !s.paid).reduce((a, s) => a + num(s.total), 0);
   const passive = c.status === "pasif";
+  const icu = c.status === "yogun_bakim";
   const mapUrl = c.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}` : "";
   const info = [
+    ["TC kimlik no", c.tc_no ? `<span class="num">${esc(c.tc_no)}</span>` : "–"],
     ["Telefon", c.phone ? `<a href="tel:${esc(c.phone.replace(/\s/g, ""))}">${esc(c.phone)}</a>` : "–"],
     ["Adres", c.address ? `${esc(c.address)}<br><a href="${mapUrl}" target="_blank" rel="noopener" class="small">Haritada aç</a>` : "–"],
     [
       "Yakını",
       c.relative_name || c.relative_phone
-        ? `${esc(c.relative_name)}${c.relative_relation ? ` <span class="muted">(${esc(c.relative_relation)})</span>` : ""}${c.relative_phone ? `<br><a href="tel:${esc(c.relative_phone.replace(/\s/g, ""))}">${esc(c.relative_phone)}</a>` : ""}`
+        ? `${esc(c.relative_name)}${c.relative_relation ? ` <span class="muted">(${esc(c.relative_relation)})</span>` : ""}${c.relative_tc_no ? `<br><span class="muted small">TC</span> <span class="num">${esc(c.relative_tc_no)}</span>` : ""}${c.relative_phone ? `<br><a href="tel:${esc(c.relative_phone.replace(/\s/g, ""))}">${esc(c.relative_phone)}</a>` : ""}`
         : "–",
     ],
-    ["Cihaz", esc(getP(c.device_id)?.name || "–")],
+    ["Cihaz", patientDeviceSummary(c)],
     ["Periyodik ürün", esc(getP(c.product_id)?.name || "–")],
-    ["Periyot", c.period_days ? `${c.period_days} gün (müşteriye özel)` : getP(c.product_id)?.period_days ? `${getP(c.product_id).period_days} gün (ürün)` : "–"],
+    ["Periyot", c.period_days ? `${c.period_days} gün (hastaya özel)` : getP(c.product_id)?.period_days ? `${getP(c.product_id).period_days} gün (ürün)` : "–"],
     ["Kayıt tarihi", fmtDate((c.created_at || "").slice(0, 10))],
+    ...(icu ? [["Yoğun bakım", `${fmtDate(c.icu_date)} tarihinden beri${c.icu_note ? " · " + esc(c.icu_note) : ""}`]] : []),
     ...(passive ? [["Pasif", `${esc(PASSIVE_REASONS[c.passive_reason] || "Diğer")} · ${fmtDate(c.passive_date)}`]] : []),
     ...(c.notes ? [["Notlar", esc(c.notes).replace(/\n/g, "<br>")]] : []),
   ];
   return `
   <div class="page-head">
     <div>
-      <a href="#/musteriler" class="btn btn-ghost btn-sm" style="margin-left:-10px">${icon("back")} Müşteriler</a>
+      <a href="#/hastalar" class="btn btn-ghost btn-sm" style="margin-left:-10px">${icon("back")} Hastalar</a>
       <div class="detail-title" style="margin-top:6px"><h1>${esc(c.full_name)}</h1>${statusBadge(c)}</div>
     </div>
     <div class="page-actions">
       ${passive ? "" : `<button class="btn btn-primary" data-action="new-sale" data-customer="${c.id}">Satış gir</button>`}
       ${c.phone || c.relative_phone ? `<button class="btn btn-wa" data-action="wa" data-id="${c.id}">${icon("wa")} Mesaj</button>` : ""}
       <button class="btn" data-action="edit-customer" data-id="${c.id}">${icon("edit")} Düzenle</button>
+      <button class="btn hide-m" data-action="print-patient" data-id="${c.id}">${icon("download")} PDF</button>
     </div>
   </div>
   <div class="detail">
     <section class="panel panel-pad">
       <dl class="info-list">${info.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:20px">
-        ${passive
-          ? `<button class="btn btn-sm" data-action="activate" data-id="${c.id}">Yeniden aktif yap</button>`
-          : `<button class="btn btn-sm" data-action="passive" data-id="${c.id}">Pasif yap</button>`}
-        <button class="btn btn-sm btn-danger" data-action="delete-customer" data-id="${c.id}">Müşteriyi sil</button>
+        ${passive || icu ? `<button class="btn btn-sm" data-action="activate" data-id="${c.id}">${icu ? "Aktif yap (taburcu)" : "Yeniden aktif yap"}</button>` : ""}
+        ${!icu && !passive ? `<button class="btn btn-sm" data-action="icu" data-id="${c.id}">Yoğun bakıma al</button>` : ""}
+        ${!passive ? `<button class="btn btn-sm" data-action="passive" data-id="${c.id}">Pasif yap</button>` : ""}
+        <button class="btn btn-sm btn-danger" data-action="delete-customer" data-id="${c.id}">Hastayı sil</button>
       </div>
     </section>
     <div class="stack">
       <section class="panel">
-        ${passive ? `<div class="panel-pad muted">Pasif müşteriler hatırlatma listelerinde görünmez.</div>` : `
+        ${passive || icu ? `<div class="panel-pad muted">${passive ? "Pasif" : "Yoğun bakımdaki"} hastalar hatırlatma listelerinde görünmez.</div>` : `
         <div class="big-refill">
           <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center">
             <h2>Sonraki yenileme</h2>
@@ -994,8 +1085,10 @@ function viewCustomer(id) {
             </tr>`
             )
             .join("")}</tbody></table></div>`
-          : `<div class="empty">Bu müşteriye henüz satış girilmedi.${passive ? "" : `<br><button class="btn btn-primary" data-action="new-sale" data-customer="${c.id}">İlk satışı gir</button>`}</div>`}
+          : `<div class="empty">Bu hastaya henüz satış girilmedi.${passive ? "" : `<br><button class="btn btn-primary" data-action="new-sale" data-customer="${c.id}">İlk satışı gir</button>`}</div>`}
       </section>
+      ${patientDevicesSection(c)}
+      ${patientDocumentsSection(c)}
     </div>
   </div>`;
 }
@@ -1040,13 +1133,13 @@ function viewSales() {
   <div class="page-head">
     <div><h1>Satışlar</h1><p>Tüm satış kayıtları</p></div>
     <div class="page-actions">
-      <button class="btn" data-action="csv" data-what="sales">${icon("download")} Excel'e aktar</button>
+      <button class="btn" data-action="excel" data-what="sales">${icon("download")} Excel</button>
       <button class="btn btn-primary" data-action="new-sale">Satış gir</button>
     </div>
   </div>
   <section class="panel">
     <div class="toolbar">
-      <label class="search">${icon("search")}<input type="search" id="salesSearch" placeholder="Müşteri veya ürün ara" value="${esc(salesQuery)}" aria-label="Satış ara"></label>
+      <label class="search">${icon("search")}<input type="search" id="salesSearch" placeholder="Hasta veya ürün ara" value="${esc(salesQuery)}" aria-label="Satış ara"></label>
       <select id="salesRange" style="width:auto" aria-label="Tarih aralığı">${Object.entries(RANGES).map(([k, v]) => opt(k, v, salesRange)).join("")}</select>
       <button class="chip${salesUnpaid ? " on" : ""}" data-action="sunpaid">Yalnızca ödenmemiş</button>
     </div>
@@ -1075,7 +1168,7 @@ function salesBody() {
       .map((s) => {
         const c = getC(s.customer_id);
         return `<div class="row">
-          <div class="row-main"><a class="row-title" href="#/musteri/${s.customer_id}">${esc(c?.full_name || "Silinmiş müşteri")}</a>
+          <div class="row-main"><a class="row-title" href="#/hasta/${s.customer_id}">${esc(c?.full_name || "Silinmiş hasta")}</a>
             <div class="row-sub">${esc(s.product_name)} · ${qtyFmt(s.quantity)} adet${s.payment_method ? " · " + esc(s.payment_method) : ""}</div></div>
           <div><div class="num" style="font-weight:600">${money(s.total)}</div><div class="row-sub">${fmtDate(s.sale_date)}${s.next_due ? ` · yenileme ${fmtDate(s.next_due)}` : ""}</div></div>
           <div class="row-actions">${s.paid ? "" : `<button class="btn btn-sm" data-action="mark-paid" data-id="${s.id}">Ödendi yap</button>`}
@@ -1111,7 +1204,7 @@ function viewProducts() {
             const users = S.customers.filter((c) => c.status !== "pasif" && (c.product_id === p.id || c.device_id === p.id)).length;
             return `<div class="row clickable" data-action="edit-product" data-id="${p.id}">
             <div class="row-main"><span class="row-title">${esc(p.name)}</span>
-              <div class="row-sub">${types[p.type] || p.type}${p.period_days ? ` · 1 adet ${p.period_days} gün yeter` : ""} · ${users} aktif müşteri</div></div>
+              <div class="row-sub">${types[p.type] || p.type}${p.period_days ? ` · 1 adet ${p.period_days} gün yeter` : ""} · ${users} aktif hasta</div></div>
             <div class="num" style="font-weight:600">${money(p.price)}</div>
             <div class="row-actions">${p.active ? "" : `<span class="badge">Satışta değil</span>`}<button class="btn btn-sm btn-ghost" data-action="edit-product" data-id="${p.id}">${icon("edit")} Düzenle</button></div>
           </div>`;
@@ -1151,7 +1244,7 @@ function viewReports() {
     byProd[k].v += num(s.total);
   });
   const prodRows = Object.entries(byProd).sort((x, y) => y[1].v - x[1].v);
-  // Müşteriye göre
+  // Hastaya göre
   const byCust = {};
   list.forEach((s) => (byCust[s.customer_id] = (byCust[s.customer_id] || 0) + num(s.total)));
   const custRows = Object.entries(byCust).sort((x, y) => y[1] - x[1]).slice(0, 10);
@@ -1162,6 +1255,7 @@ function viewReports() {
   const next30 = act.filter((x) => x.i.due && x.i.days >= 0 && x.i.days <= 30).length;
   const noDue = act.filter((x) => !x.i.due).length;
   const passive = S.customers.filter((c) => c.status === "pasif");
+  const icuCount = icuCustomers().length;
   const newCust = S.customers.filter((c) => (c.created_at || "").slice(0, 10) >= a && (c.created_at || "").slice(0, 10) <= b).length;
   const lostInRange = passive.filter((c) => c.passive_date >= a && c.passive_date <= b);
 
@@ -1170,15 +1264,15 @@ function viewReports() {
     <div><h1>Raporlar</h1><p>${repRange === "all" ? "Tüm zamanlar" : `${fmtDate(a)} – ${fmtDate(b)}`}</p></div>
     <div class="page-actions">
       <select id="repRange" style="width:auto" aria-label="Rapor aralığı">${Object.entries(RANGES).map(([k, v]) => opt(k, v, repRange)).join("")}</select>
-      <button class="btn" data-action="csv" data-what="customers">${icon("download")} Müşteri listesi</button>
-      <button class="btn hide-m" onclick="window.print()">Yazdır</button>
+      <button class="btn" data-action="excel" data-what="all">${icon("download")} Excel</button>
+      <button class="btn" data-action="pdf-all">${icon("print")} PDF</button>
     </div>
   </div>
   <div class="stack">
     <section class="panel"><div class="report-grid">
       <div><div class="k">Ciro</div><div class="v">${money(revenue)}</div></div>
       <div><div class="k">Satış sayısı</div><div class="v">${list.length}</div></div>
-      <div><div class="k">Alış yapan müşteri</div><div class="v">${buyers}</div></div>
+      <div><div class="k">Alış yapan hasta</div><div class="v">${buyers}</div></div>
       <div><div class="k">Tahsil edilecek (toplam)</div><div class="v" style="${unpaidAll ? "color:var(--late)" : ""}">${money(unpaidAll)}</div></div>
     </div></section>
 
@@ -1193,11 +1287,12 @@ function viewReports() {
     <section class="panel panel-pad">
       <h2 style="margin-bottom:12px">Yenileme durumu</h2>
       <div class="summary">
-        <span>Aktif müşteri <b>${act.length}</b></span>
+        <span>Aktif hasta <b>${act.length}</b></span>
+        <span>Yoğun bakımda <b>${icuCount}</b></span>
         <span>Gecikmiş yenileme <b style="${late ? "color:var(--late)" : ""}">${late}</b></span>
         <span>30 gün içinde yenilenecek <b>${next30}</b></span>
         <span>Yenileme tarihi olmayan <b>${noDue}</b></span>
-        <span>Bu aralıkta yeni müşteri <b>${newCust}</b></span>
+        <span>Bu aralıkta yeni hasta <b>${newCust}</b></span>
         <span>Bu aralıkta pasife alınan <b>${lostInRange.length}</b></span>
       </div>
     </section>
@@ -1210,18 +1305,18 @@ function viewReports() {
         </tbody></table></div>` : `<div class="empty">Bu aralıkta satış yok.</div>`}
       </section>
       <section class="panel">
-        <div class="panel-head"><h2>En çok alış yapan müşteriler</h2></div>
-        ${custRows.length ? `<div class="table-wrap" style="margin-top:6px"><table><thead><tr><th>Müşteri</th><th class="r">Tutar</th></tr></thead><tbody>
-          ${custRows.map(([id, v]) => `<tr><td><a class="row-title" href="#/musteri/${id}">${esc(getC(id)?.full_name || "Silinmiş müşteri")}</a></td><td class="r">${money(v)}</td></tr>`).join("")}
+        <div class="panel-head"><h2>En çok alış yapan hastalar</h2></div>
+        ${custRows.length ? `<div class="table-wrap" style="margin-top:6px"><table><thead><tr><th>Hasta</th><th class="r">Tutar</th></tr></thead><tbody>
+          ${custRows.map(([id, v]) => `<tr><td><a class="row-title" href="#/hasta/${id}">${esc(getC(id)?.full_name || "Silinmiş hasta")}</a></td><td class="r">${money(v)}</td></tr>`).join("")}
         </tbody></table></div>` : `<div class="empty">Bu aralıkta satış yok.</div>`}
       </section>
     </div>
 
     <section class="panel">
-      <div class="panel-head"><h2>Pasif müşteriler</h2><span class="small muted">${passive.length} kişi</span></div>
-      ${passive.length ? `<div class="table-wrap" style="margin-top:6px"><table><thead><tr><th>Müşteri</th><th>Neden</th><th>Tarih</th></tr></thead><tbody>
-        ${passive.sort((x, y) => (y.passive_date || "").localeCompare(x.passive_date || "")).map((c) => `<tr><td><a class="row-title" href="#/musteri/${c.id}">${esc(c.full_name)}</a></td><td>${esc(PASSIVE_REASONS[c.passive_reason] || "Diğer")}</td><td class="num">${fmtDate(c.passive_date)}</td></tr>`).join("")}
-      </tbody></table></div>` : `<div class="empty">Pasif müşteri yok.</div>`}
+      <div class="panel-head"><h2>Pasif hastalar</h2><span class="small muted">${passive.length} kişi</span></div>
+      ${passive.length ? `<div class="table-wrap" style="margin-top:6px"><table><thead><tr><th>Hasta</th><th>Neden</th><th>Tarih</th></tr></thead><tbody>
+        ${passive.sort((x, y) => (y.passive_date || "").localeCompare(x.passive_date || "")).map((c) => `<tr><td><a class="row-title" href="#/hasta/${c.id}">${esc(c.full_name)}</a></td><td>${esc(PASSIVE_REASONS[c.passive_reason] || "Diğer")}</td><td class="num">${fmtDate(c.passive_date)}</td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty">Pasif hasta yok.</div>`}
     </section>
   </div>`;
 }
@@ -1280,13 +1375,22 @@ function viewSettings() {
     </section>
 
     <section class="panel panel-pad">
+      <h2 style="margin-bottom:6px">Verileri indir</h2>
+      <p class="muted" style="margin-top:0">Hastalar, satışlar, cihazlar, cihaz hareketleri, tutanak listesi ve ürünler tek dosyada.</p>
+      <div class="page-actions">
+        <button class="btn" data-action="excel" data-what="all">${icon("download")} Tüm veriler (Excel)</button>
+        <button class="btn" data-action="pdf-all">${icon("print")} Tüm veriler (PDF)</button>
+        <button class="btn" data-action="zip-docs">${icon("doc")} Tüm tutanaklar (ZIP)</button>
+      </div>
+      <p class="hint" style="margin:10px 0 0">PDF için açılan yazdırma ekranında yazıcı olarak <b>PDF olarak kaydet</b>'i seçin.</p>
+    </section>
+
+    <section class="panel panel-pad">
       <h2 style="margin-bottom:6px">Yedekleme</h2>
-      <p class="muted" style="margin-top:0">Tüm verileri tek bir dosya olarak indirin. Ayda bir yedek almanız önerilir.</p>
+      <p class="muted" style="margin-top:0">Paneldeki tüm kayıtları tek bir yedek dosyası olarak indirin; gerekirse buradan geri yüklenir. Tutanak PDF'leri bu dosyaya girmez, onları yukarıdan ZIP olarak indirin. Ayda bir yedek almanız önerilir.</p>
       <div class="page-actions">
         <button class="btn" data-action="backup">${icon("download")} Yedeği indir</button>
         <button class="btn" data-action="restore">${icon("upload")} Yedekten geri yükle</button>
-        <button class="btn" data-action="csv" data-what="customers">Müşteriler (Excel)</button>
-        <button class="btn" data-action="csv" data-what="allsales">Satışlar (Excel)</button>
       </div>
       <input type="file" id="restoreFile" accept="application/json,.json" hidden>
     </section>
@@ -1353,37 +1457,6 @@ function download(name, content, type) {
     a.remove();
   }, 500);
 }
-function csv(rows) {
-  const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  return "﻿" + rows.map((r) => r.map(cell).join(";")).join("\r\n");
-}
-const dec = (n) => String(num(n)).replace(".", ",");
-function exportCSV(what) {
-  if (what === "customers") {
-    const rows = [["Ad soyad", "Telefon", "Adres", "Yakını", "Yakını telefon", "Yakınlık", "Cihaz", "Periyodik ürün", "Durum", "Pasif nedeni", "Sonraki yenileme", "Toplam alışveriş", "Notlar"]];
-    [...S.customers].sort(byName).forEach((c) => {
-      const i = dueInfo(c);
-      rows.push([
-        c.full_name, c.phone, c.address, c.relative_name, c.relative_phone, c.relative_relation,
-        getP(c.device_id)?.name, getP(c.product_id)?.name, c.status === "pasif" ? "Pasif" : "Aktif",
-        c.status === "pasif" ? PASSIVE_REASONS[c.passive_reason] : "", fmtDateNum(i.due),
-        dec(salesOf(c.id).reduce((a, s) => a + num(s.total), 0)), c.notes,
-      ]);
-    });
-    download(`vitax-musteriler-${today()}.csv`, csv(rows), "text/csv;charset=utf-8");
-  } else {
-    const list = what === "sales" ? filteredSales() : [...S.sales].sort((a, b) => b.sale_date.localeCompare(a.sale_date));
-    const rows = [["Tarih", "Müşteri", "Ürün", "Adet", "Birim fiyat", "Toplam", "Ödeme", "Ödeme yöntemi", "Sonraki yenileme", "Not"]];
-    list.forEach((s) =>
-      rows.push([
-        fmtDateNum(s.sale_date), getC(s.customer_id)?.full_name, s.product_name, dec(s.quantity), dec(s.unit_price),
-        dec(s.total), s.paid ? "Ödendi" : "Ödenmedi", s.payment_method, fmtDateNum(s.next_due), s.note,
-      ])
-    );
-    download(`vitax-satislar-${today()}.csv`, csv(rows), "text/csv;charset=utf-8");
-  }
-  toast("Dosya indirildi.");
-}
 function backup() {
   const data = {
     app: "vitax-medikal",
@@ -1392,6 +1465,9 @@ function backup() {
     products: S.products,
     customers: S.customers,
     sales: S.sales,
+    devices: S.devices,
+    device_assignments: S.device_assignments,
+    documents: S.documents,
     templates: S.templates,
     settings: Object.entries(S.settings).map(([key, value]) => ({ key, value })),
   };
@@ -1407,12 +1483,13 @@ async function restoreBackup(e) {
     if (data.app !== "vitax-medikal") throw new Error("Bu dosya bir Vitax yedeği değil.");
     const ok = await confirmBox(
       "Yedekten geri yükle",
-      `${esc(fmtDate(String(data.exported_at || today()).slice(0, 10)))} tarihli yedekte ${data.customers?.length || 0} müşteri ve ${data.sales?.length || 0} satış var. Aynı kayıtlar yedektekiyle değiştirilir, yeni eklediğiniz kayıtlar silinmez.`,
+      `${esc(fmtDate(String(data.exported_at || today()).slice(0, 10)))} tarihli yedekte ${data.customers?.length || 0} hasta ve ${data.sales?.length || 0} satış var. Aynı kayıtlar yedektekiyle değiştirilir, yeni eklediğiniz kayıtlar silinmez.`,
       "Geri yükle"
     );
     if (!ok) return;
     toast("Geri yükleniyor…");
-    for (const t of ["products", "customers", "sales", "templates", "settings"]) if (data[t]?.length) await DB.upsertMany(t, data[t]);
+    for (const t of ["products", "customers", "devices", "sales", "device_assignments", "documents", "templates", "settings"])
+      if (data[t]?.length) await DB.upsertMany(t, data[t]);
     await loadAll();
     render();
     toast("Yedek geri yüklendi.");
@@ -1447,17 +1524,19 @@ document.addEventListener("click", async (e) => {
       return postponeForm(el.dataset.sale);
     case "passive":
       return passiveForm(id);
+    case "icu":
+      return icuForm(id);
     case "activate":
-      await saveRow("customers", { status: "aktif", passive_reason: null, passive_date: null }, id);
-      toast("Müşteri yeniden aktif.");
+      await saveRow("customers", { status: "aktif", passive_reason: null, passive_date: null, icu_date: null, icu_note: null }, id);
+      toast("Hasta yeniden aktif.");
       return render();
     case "delete-customer": {
       const c = getC(id);
       const n = salesOf(id).length;
-      if (await confirmBox("Müşteriyi sil", `<b>${esc(c.full_name)}</b> ve ${n} satış kaydı kalıcı olarak silinecek. Vefat eden müşteriler için silmek yerine <b>Pasif yap</b> seçeneğini kullanın; geçmiş kayıtlar raporlarda kalır.`, "Kalıcı olarak sil", true)) {
+      if (await confirmBox("Hastayı sil", `<b>${esc(c.full_name)}</b> ve ${n} satış kaydı kalıcı olarak silinecek. Vefat eden hastalar için silmek yerine <b>Pasif yap</b> seçeneğini kullanın; geçmiş kayıtlar raporlarda kalır.`, "Kalıcı olarak sil", true)) {
         await deleteRow("customers", id);
-        toast("Müşteri silindi.");
-        location.hash = "#/musteriler";
+        toast("Hasta silindi.");
+        location.hash = "#/hastalar";
       }
       return;
     }
@@ -1486,8 +1565,6 @@ document.addEventListener("click", async (e) => {
     case "sunpaid":
       salesUnpaid = !salesUnpaid;
       return render();
-    case "csv":
-      return exportCSV(el.dataset.what);
     case "backup":
       return backup();
     case "restore":
@@ -1512,8 +1589,8 @@ document.addEventListener("click", async (e) => {
       openModal(
         "Menü",
         `<div class="sheet-list">
-          ${NAV.slice(2).map((x) => `<a href="#/${x.r}" data-close>${icon(x.icon)} ${x.label}</a>`).join("")}
-          <button type="button" data-action="new-customer">${icon("plus")} Yeni müşteri</button>
+          ${NAV.filter((x) => !["bugun", "hastalar", "tutanaklar"].includes(x.r)).map((x) => `<a href="#/${x.r}" data-close>${icon(x.icon)} ${x.label}</a>`).join("")}
+          <button type="button" data-action="new-customer">${icon("plus")} Yeni hasta</button>
           <button type="button" data-action="logout">${icon("logout")} Çıkış yap</button>
         </div>`
       );
@@ -1523,6 +1600,8 @@ document.addEventListener("click", async (e) => {
       await DB.signOut();
       location.hash = "";
       return showLogin();
+    default:
+      if (EXTRA_ACTIONS[a]) return EXTRA_ACTIONS[a](el, e);
   }
 });
 
@@ -1578,7 +1657,7 @@ $("#loginForm").addEventListener("submit", async (e) => {
   }
 });
 
-(async function init() {
+window.addEventListener("DOMContentLoaded", async function init() {
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
@@ -1589,4 +1668,4 @@ $("#loginForm").addEventListener("submit", async (e) => {
   } catch {
     showLogin();
   }
-})();
+});

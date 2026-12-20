@@ -349,6 +349,52 @@ td .row-title { white-space: normal; }
 }
 @media (min-width: 861px) { .hide-d { display: none; } }
 
+
+/* ---------- Sürüm 2 ---------- */
+.badge.icu { background: #EDE6F8; color: #5B3C93; }
+.summary-link { color: #5B3C93; text-decoration: none; }
+.summary-link b { color: #5B3C93; }
+.row-sub.wrap { white-space: normal; }
+.row-sub a { color: inherit; }
+.linklike { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.linklike svg { width: 17px; height: 17px; flex: none; color: var(--muted); }
+.linklike:hover { color: var(--brand); }
+
+/* Tutanak çekimi */
+.doc-capture { display: grid; gap: 12px; padding: 14px; border: 1px dashed var(--line); border-radius: 14px; background: var(--surface-2); }
+.doc-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.doc-buttons .btn { flex: 1 1 180px; min-height: 48px; }
+.thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.thumbs:empty { display: none; }
+.thumb { position: relative; aspect-ratio: 3 / 4; border-radius: 10px; overflow: hidden; background: #fff; box-shadow: inset 0 0 0 1px var(--line); }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb-n { position: absolute; left: 6px; bottom: 6px; background: rgba(21, 38, 43, .8); color: #fff; font-size: 11px; font-weight: 600; border-radius: 99px; padding: 0 7px; }
+.thumb-x { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border-radius: 50%; border: 0; background: rgba(21, 38, 43, .75); color: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; }
+.thumb-x svg { width: 15px; height: 15px; }
+.thumb-pdf { grid-column: 1 / -1; aspect-ratio: auto; display: flex; align-items: center; gap: 10px; padding: 12px 44px 12px 12px; font-size: 14px; overflow-wrap: anywhere; }
+.thumb-pdf > svg { width: 26px; height: 26px; color: var(--late); flex: none; }
+
+/* PDF çıktısı (yazdır) */
+#printArea { display: none; }
+@media print {
+  body.printing > *:not(#printArea) { display: none !important; }
+  body.printing #printArea { display: block; font-size: 10.5pt; color: #000; }
+  #printArea .p-head { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid var(--brand); padding-bottom: 8px; margin-bottom: 14px; }
+  #printArea .p-meta { text-align: right; font-size: 9.5pt; color: #444; }
+  #printArea h1 { font-size: 18pt; margin: 0 0 10px; }
+  #printArea h2 { font-size: 12.5pt; margin: 18px 0 6px; color: var(--brand-ink); }
+  #printArea .p-break { break-before: page; }
+  #printArea table { font-size: 8.5pt; width: 100%; border-collapse: collapse; }
+  #printArea th { color: #333; font-size: 8pt; padding: 4px 6px; border-bottom: 1px solid #999; white-space: normal; }
+  #printArea td { padding: 4px 6px; border-bottom: 1px solid #ddd; }
+  #printArea tr { break-inside: avoid; }
+  #printArea .p-info { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 20px; margin: 0; }
+  #printArea .p-info dt { font-size: 8.5pt; color: #555; }
+  #printArea .p-info dd { margin: 0; }
+  #printArea .p-empty { color: #666; }
+  @page { margin: 12mm; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

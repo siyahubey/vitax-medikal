@@ -1,7 +1,8 @@
 // Vitax Medikal – service worker (uygulama olarak yükleme ve hızlı açılış)
-const CACHE = "vitax-v1";
+const CACHE = "vitax-v2";
 const SHELL = [
   "./", "index.html", "css/style.css", "js/config.js", "js/db.js", "js/app.js",
+  "js/cihazlar.js", "js/tutanaklar.js", "js/disaktar.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png",
 ];
 

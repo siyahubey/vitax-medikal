@@ -2,7 +2,8 @@
 const DB = (() => {
   const cfg = window.VITAX_CONFIG || {};
   const demo = !cfg.SUPABASE_URL || !cfg.SUPABASE_ANON_KEY;
-  const TABLES = ["products", "customers", "sales", "templates", "settings"];
+  const TABLES = ["products", "customers", "sales", "templates", "settings", "devices", "device_assignments", "documents"];
+  const BUCKET = "tutanaklar";
 
   const SERVER_DOWN =
     "Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edin. İnternet varsa veritabanı uzun süre kullanılmadığı için " +
@@ -74,13 +75,36 @@ const DB = (() => {
       async setSetting(key, value) {
         check(await sb.from("settings").upsert({ key, value }, { onConflict: "key" }));
       },
+      async uploadFile(path, blob) {
+        const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: "application/pdf", upsert: true });
+        if (error) throw new Error("Dosya yüklenemedi: " + error.message);
+      },
+      async fileUrl(path, download) {
+        const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(path, 3600, download ? { download } : undefined);
+        if (error) throw new Error("Dosya açılamadı: " + error.message);
+        return data.signedUrl;
+      },
+      async downloadFile(path) {
+        const { data, error } = await sb.storage.from(BUCKET).download(path);
+        if (error) throw new Error("Dosya indirilemedi: " + error.message);
+        return data;
+      },
+      async removeFile(path) {
+        await sb.storage.from(BUCKET).remove([path]);
+      },
     };
   }
 
   // ------------------------------------------------------------ Deneme modu
   const KEY = "vitax_demo_db_v1";
   const SESSION = "vitax_demo_session";
-  const load = () => JSON.parse(localStorage.getItem(KEY) || "null") || seed();
+  const FILES = "vitax_demo_files_v1";
+  const load = () => {
+    const db = JSON.parse(localStorage.getItem(KEY) || "null") || seed();
+    TABLES.forEach((t) => (db[t] = db[t] || []));
+    return db;
+  };
+  const files = () => JSON.parse(localStorage.getItem(FILES) || "{}");
   const save = (db) => localStorage.setItem(KEY, JSON.stringify(db));
   const uid = () => crypto.randomUUID();
 
@@ -131,7 +155,7 @@ const DB = (() => {
     });
     const passiveId = uid();
     customers.push({
-      id: passiveId, full_name: "Recep Aydın", phone: "0530 888 99 00", address: "Sincan / Ankara",
+      id: passiveId, tc_no: null, relative_tc_no: null, icu_date: null, icu_note: null, full_name: "Recep Aydın", phone: "0530 888 99 00", address: "Sincan / Ankara",
       relative_name: "Nur Aydın", relative_phone: "0531 000 11 22", relative_relation: "Kızı",
       device_id: p1, product_id: p2, period_days: null, status: "pasif", passive_reason: "vefat",
       passive_date: d(-20), notes: "", created_at: new Date(Date.now() - 200 * 864e5).toISOString(),
@@ -153,7 +177,21 @@ const DB = (() => {
       { key: "company_phone", value: "0312 000 00 00" },
       { key: "remind_days", value: 3 },
     ];
-    const db = { products, customers, sales, templates, settings };
+    const devices = [], device_assignments = [];
+    [["Kangaroo", "Joey", "KJ-24-10871"], ["Kangaroo", "Joey", "KJ-24-10872"], ["Covidien", "Kangaroo ePump", "EP-23-55410"], ["Kangaroo", "Joey", "KJ-24-10990"]].forEach(([brand, model, serial_no], i) => {
+      const id = uid();
+      devices.push({ id, brand, model, serial_no, purchase_date: d(-200 + i * 10), status: "depoda", notes: "", created_at: new Date().toISOString() });
+      if (i < 3)
+        device_assignments.push({
+          id: uid(), device_id: id, customer_id: customers[i].id, kind: i === 1 ? "emanet" : "konsinye",
+          start_date: d(-80 + i), end_date: null, note: "", created_at: new Date().toISOString(),
+        });
+    });
+    customers[4].status = "yogun_bakim";
+    customers[4].icu_date = d(-5);
+    customers[4].icu_note = "Şehir Hastanesi";
+    customers[0].tc_no = "10000000146";
+    const db = { products, customers, sales, templates, settings, devices, device_assignments, documents: [] };
     save(db);
     return db;
   }
@@ -200,7 +238,15 @@ const DB = (() => {
     async remove(table, id) {
       const db = load();
       db[table] = db[table].filter((x) => x.id !== id);
-      if (table === "customers") db.sales = db.sales.filter((s) => s.customer_id !== id);
+      if (table === "customers") {
+        db.sales = db.sales.filter((s) => s.customer_id !== id);
+        db.device_assignments = db.device_assignments.filter((a) => a.customer_id !== id);
+        db.documents.forEach((x) => x.customer_id === id && (x.customer_id = null));
+      }
+      if (table === "devices") {
+        db.device_assignments = db.device_assignments.filter((a) => a.device_id !== id);
+        db.documents.forEach((x) => x.device_id === id && (x.device_id = null));
+      }
       save(db);
     },
     async upsertMany(table, rows) {
@@ -216,8 +262,39 @@ const DB = (() => {
     async setSetting(key, value) {
       return this.upsertMany("settings", [{ key, value }]);
     },
+    async uploadFile(path, blob) {
+      const url = await new Promise((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(r.result);
+        r.onerror = rej;
+        r.readAsDataURL(blob);
+      });
+      const all = files();
+      all[path] = url;
+      try {
+        localStorage.setItem(FILES, JSON.stringify(all));
+      } catch {
+        throw new Error("Deneme modunda tarayıcı hafızası doldu. Gerçek kullanımda bu sınır yoktur.");
+      }
+    },
+    async fileUrl(path) {
+      const u = files()[path];
+      if (!u) throw new Error("Dosya bulunamadı.");
+      return URL.createObjectURL(await (await fetch(u)).blob());
+    },
+    async downloadFile(path) {
+      const u = files()[path];
+      if (!u) throw new Error("Dosya bulunamadı.");
+      return (await fetch(u)).blob();
+    },
+    async removeFile(path) {
+      const all = files();
+      delete all[path];
+      localStorage.setItem(FILES, JSON.stringify(all));
+    },
     resetDemo() {
       localStorage.removeItem(KEY);
+      localStorage.removeItem(FILES);
     },
   };
 })();

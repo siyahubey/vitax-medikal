@@ -6,16 +6,15 @@ Telefondan ve bilgisayardan açılır, Android'e uygulama olarak kurulabilir.
 ## Neler yapıyor
 
 - **Kullanıcı adı ve şifreyle giriş**
-- **Müşteri kaydı:** ad soyad, telefon, adres, yakını (ad, telefon, yakınlık), kullandığı cihaz ve periyodik ürün, müşteriye özel periyot, notlar
-- **Satış kaydı:** ürün, adet, birim fiyat, toplam, tarih, ödeme durumu (ödendi / veresiye), ödeme yöntemi, not
-- **Yenileme tarihi otomatik hesaplanır:** ürünün "1 adet kaç gün yeter" bilgisi × adet. İstenirse elle değiştirilir.
-- **Bugün ekranı:** gecikmiş, bugün ve yaklaşan yenilemeler; önümüzdeki 14 günün takvim şeridi. Her müşteride ürünün ne kadarının tükendiğini gösteren çubuk var.
-- **WhatsApp hatırlatma:** şablondan hazır mesaj, müşteriye veya yakınına tek dokunuşla gönderilir. Gönderilen hatırlatmalar işaretlenir.
-- **Ertele:** müşteri henüz istemiyorsa yenileme tarihi birkaç gün ileri alınır.
-- **Pasif müşteri:** vefat, cihazı bıraktı veya diğer nedenle pasife alınır; hatırlatmalardan çıkar, geçmişi korunur.
-- **Raporlar:** ciro, satış sayısı, tahsil edilecek tutar, aylık ciro grafiği, ürüne ve müşteriye göre satışlar, pasif müşteriler
-- **Excel'e aktarma** (müşteriler, satışlar) ve **tam yedek indirme / geri yükleme**
-- **Mesaj şablonları** düzenlenebilir: `{ad_soyad}`, `{urun}`, `{tarih}`, `{yakini}`, `{firma}` gibi alanlar otomatik dolar.
+- **Hasta kaydı:** ad soyad, TC kimlik no (doğrulamalı), telefon, adres, hasta yakını (ad, TC, telefon, yakınlık), periyodik ürün, hastaya özel periyot, notlar
+- **Hasta durumu:** aktif, yoğun bakımda (yatış tarihi ve hastane), pasif (vefat, cihazı bıraktı, diğer). Yoğun bakımdaki ve pasif hastalar hatırlatmalardan çıkar.
+- **Cihazlar:** marka, model, seri numarası. Cihaz hastaya konsinye, emanet veya satış olarak verilir, iade alınır; her cihazın hasta geçmişi tutulur.
+- **Tutanaklar:** evrakın sayfaları telefonla fotoğraflanır, panel bunları tek PDF yapıp saklar. Hazır PDF de yüklenebilir. Hasta ve cihazla ilişkilendirilir.
+- **Satış kaydı:** ürün, adet, birim fiyat, toplam, tarih, ödeme durumu, ödeme yöntemi
+- **Yenileme tarihi otomatik hesaplanır**, Bugün ekranında gecikmiş / bugün / yaklaşan hastalar ve 14 günlük şerit
+- **WhatsApp hatırlatma:** şablondan hazır mesaj, hastaya veya yakınına tek dokunuşla
+- **Raporlar:** ciro, aylık grafik, ürüne ve hastaya göre satışlar, pasif hastalar
+- **Dışa aktarma:** tüm veriler tek Excel dosyasında (ayrı sayfalar) veya PDF olarak; hasta kartı PDF; tüm tutanaklar ZIP; tam yedek indirme / geri yükleme
 
 ---
 
@@ -121,5 +120,9 @@ js/config.js             Supabase bağlantı bilgileri (doldurulacak)
 js/db.js                 Veri katmanı (Supabase / deneme modu)
 js/app.js                Panelin tamamı
 sw.js, manifest.webmanifest, icons/   Uygulama olarak kurulum
-supabase/schema.sql      Veritabanı tabloları ve güvenlik kuralları
+js/cihazlar.js           Cihazlar ve konsinye / emanet
+js/tutanaklar.js         Tutanaklar (fotoğraftan PDF)
+js/disaktar.js           Excel ve PDF dışa aktarma
+supabase/schema.sql      Veritabanı tabloları, dosya alanı ve güvenlik kuralları
+.github/workflows/       Veritabanını uyanık tutan otomatik görev
 ```
