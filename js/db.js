@@ -4,6 +4,10 @@ const DB = (() => {
   const demo = !cfg.SUPABASE_URL || !cfg.SUPABASE_ANON_KEY;
   const TABLES = ["products", "customers", "sales", "templates", "settings"];
 
+  const SERVER_DOWN =
+    "Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edin. İnternet varsa veritabanı uzun süre kullanılmadığı için " +
+    "duraklamış olabilir: supabase.com'a girip vitax-medikal projesini açın ve Restore düğmesine basın.";
+
   const toEmail = (u) => {
     u = String(u || "").trim().toLowerCase();
     return u.includes("@") ? u : `${u}@${cfg.USERNAME_DOMAIN || "vitaxmedikal.com"}`;
@@ -15,7 +19,7 @@ const DB = (() => {
       auth: { persistSession: true, autoRefreshToken: true },
     });
     const check = ({ data, error }) => {
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(error.code ? error.message : SERVER_DOWN);
       return data;
     };
     return {
@@ -25,8 +29,16 @@ const DB = (() => {
         return data.session;
       },
       async signIn(username, password) {
-        const { error } = await sb.auth.signInWithPassword({ email: toEmail(username), password });
-        if (error) throw new Error("Kullanıcı adı veya şifre hatalı.");
+        let error;
+        try {
+          ({ error } = await sb.auth.signInWithPassword({ email: toEmail(username), password }));
+        } catch {
+          throw new Error(SERVER_DOWN);
+        }
+        if (error) {
+          const wrong = error.code === "invalid_credentials" || error.status === 400;
+          throw new Error(wrong ? "Kullanıcı adı veya şifre hatalı." : SERVER_DOWN);
+        }
       },
       async signOut() {
         await sb.auth.signOut();

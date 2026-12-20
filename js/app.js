@@ -1557,7 +1557,7 @@ async function startApp() {
     render();
   } catch (err) {
     console.error(err);
-    $("#view").innerHTML = `<div class="panel empty"><b>Veriler yüklenemedi</b>${esc(err.message)}<br>İnternet bağlantınızı kontrol edip sayfayı yenileyin.<br><button class="btn" onclick="location.reload()">Yenile</button></div>`;
+    $("#view").innerHTML = `<div class="panel empty"><b>Veriler yüklenemedi</b>${esc(err.message)}<br>Sonra sayfayı yenileyin.<br><button class="btn" onclick="location.reload()">Yenile</button></div>`;
   }
 }
 
